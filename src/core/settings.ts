@@ -351,6 +351,76 @@ export interface GeneralSettings {
 	autoUpdate?: boolean;
 }
 
+// ─── Remote browser access (remote-access wave, 2026-12-27) ─────────────────
+
+/** Lowest port offered. Below 1024 needs privileges the app never asks for. */
+export const REMOTE_ACCESS_PORT_MIN = 1024;
+export const REMOTE_ACCESS_PORT_MAX = 65535;
+
+/**
+ * Shortest remote-access password accepted. The rule lives here, in the
+ * browser-safe core, so the settings panel and the server state the same
+ * number; src/server/web-access.ts enforces it. Length and paste hygiene
+ * only — no composition rules, which push people toward short passwords
+ * with a digit bolted on rather than long ones.
+ */
+export const REMOTE_ACCESS_PASSWORD_MIN_LENGTH = 8;
+
+/** What the settings panel tells the user about that rule. */
+export const MIN_PASSWORD_LENGTH_HINT =
+	`At least ${REMOTE_ACCESS_PASSWORD_MIN_LENGTH} characters. A long passphrase is far better than a short password: this one may face the open internet.`;
+
+/**
+ * The NON-SECRET half of remote browser access. The password hash and the
+ * session secret live in auth.json instead (src/store/auth.ts WEB_ACCESS) —
+ * settings.json has never held a secret and does not start now.
+ *
+ * `enabled` alone opens nothing: the gate keys off whether a credential
+ * exists, so a record claiming `enabled: true` with no password set still
+ * refuses every remote request. This flag governs the desktop shell's
+ * behaviour — whether it pins the port and allows the host name.
+ */
+export interface RemoteAccessSettings {
+	/** Explicit opt-in; absent or invalid is off. */
+	enabled?: boolean;
+	/**
+	 * The fixed loopback port the desktop shell binds when remote access is
+	 * on. The shell otherwise takes a random free port every launch
+	 * (electron/main.cjs), which a tunnel cannot keep pointing at.
+	 */
+	port?: number;
+	/**
+	 * The public host name the tunnel answers on, e.g.
+	 * `desktop.tailnet-name.ts.net`. Passed to the server as
+	 * LH_ALLOWED_HOSTS so its DNS-rebinding check accepts that name.
+	 */
+	hostname?: string;
+}
+
+/**
+ * A plain DNS host name: labels of letters, digits and hyphens, no scheme,
+ * port, path or wildcard. Deliberately strict — this value is handed to the
+ * rebinding allowlist, where a loose match would be the whole of the damage.
+ */
+export function isRemoteAccessHostname(value: string): boolean {
+	const host = value.trim().toLowerCase();
+	if (!host || host.length > 253) return false;
+	return host.split(".").every((label) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label) && label.length <= 63);
+}
+
+function sanitizeRemoteAccess(raw: Record<string, unknown>): RemoteAccessSettings {
+	const out: RemoteAccessSettings = {};
+	const enabled = boolOrDrop(raw.enabled);
+	if (enabled !== undefined) out.enabled = enabled;
+	if (typeof raw.port === "number" && Number.isFinite(raw.port)) {
+		out.port = clamp(Math.round(raw.port), REMOTE_ACCESS_PORT_MIN, REMOTE_ACCESS_PORT_MAX);
+	}
+	if (typeof raw.hostname === "string" && isRemoteAccessHostname(raw.hostname)) {
+		out.hostname = raw.hostname.trim().toLowerCase();
+	}
+	return out;
+}
+
 /** One app-wide dictation preference, shared by every composer. */
 export interface DictationSettings {
 	/** Absent preserves existing Deepgram setups; selection is never inferred from other keys. */
@@ -559,6 +629,8 @@ export interface CompactionSettings {
 export interface UserSettings {
 	version: number;
 	general?: GeneralSettings;
+	/** Remote browser access — the non-secret half; the credential is in auth.json. */
+	remoteAccess?: RemoteAccessSettings;
 	dictation?: DictationSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
@@ -584,6 +656,7 @@ export interface FactorySettings {
 	version: number;
 	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">>;
 	general: Required<GeneralSettings>;
+	remoteAccess: Required<RemoteAccessSettings>;
 	dictation: Required<DictationSettings>;
 	appearance: {
 		theme: string;
@@ -612,6 +685,10 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
 	general: { autoUpdate: true },
+	// Off until the user deliberately opens the app up. The port is only a
+	// starting suggestion for the settings field; it binds nothing while
+	// `enabled` is false, and no host name is assumed.
+	remoteAccess: { enabled: false, port: 3100, hostname: "" },
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
@@ -958,6 +1035,9 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	};
 	if (r.general !== null && typeof r.general === "object" && !Array.isArray(r.general)) {
 		out.general = sanitizeGeneral(r.general as Record<string, unknown>);
+	}
+	if (r.remoteAccess !== null && typeof r.remoteAccess === "object" && !Array.isArray(r.remoteAccess)) {
+		out.remoteAccess = sanitizeRemoteAccess(r.remoteAccess as Record<string, unknown>);
 	}
 	if (r.dictation !== undefined) {
 		const raw = r.dictation;

@@ -38,6 +38,7 @@ import {
 	type DisclosureKind,
 	type FactorySettings,
 	type GeneralSettings,
+	type RemoteAccessSettings,
 	type DictationSettings,
 	type CompactionSettings,
 	type CustomModel,
@@ -81,6 +82,9 @@ export function resolveExpandByDefault(stored: AppearanceSettings["expandByDefau
 /** The concrete view: every knob resolved, no absent fields. */
 export interface EffectiveSettings {
 	general: Required<GeneralSettings>;
+	/** Remote browser access, non-secret half. Whether the gate actually
+	 *  grants anything depends on the credential in auth.json, not on this. */
+	remoteAccess: Required<RemoteAccessSettings>;
 	dictation: Required<DictationSettings>;
 	agent: {
 		workerRequestConcurrency: number;
@@ -206,6 +210,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 		general: {
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
 		},
+		remoteAccess: { ...FACTORY_SETTINGS.remoteAccess, ...record?.remoteAccess },
 		dictation: { ...FACTORY_SETTINGS.dictation, ...record?.dictation },
 		agent: {
 			workerRequestConcurrency: agent.workerRequestConcurrency ?? FACTORY_SETTINGS.agent.workerRequestConcurrency,

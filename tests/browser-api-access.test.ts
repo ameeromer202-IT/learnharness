@@ -4,11 +4,27 @@
  * and a cross-site check on writes. None of this is user authentication.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { describe, it } from "node:test";
+import fs, { readFileSync } from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { after, describe, it } from "node:test";
 import { NextRequest } from "next/server";
-import { proxy } from "../proxy.ts";
-import { browserAPIRefusal, browserHostAllowed, browserOnlyMode } from "../src/server/desktop-access.ts";
+
+// The gate also consults the remote-access credential now (remote-access
+// wave, 2026-12-27). Redirect LH_AUTH_FILE to an EMPTY tmp dir BEFORE the
+// first config import — the seam is module-load-bound — so every case below
+// describes "remote access not configured" on any machine, including a
+// developer's with a real credential saved. The cases that exercise a
+// CONFIGURED gate live in tests/web-access.test.ts.
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "lh-browser-access-"));
+process.env.LH_AUTH_FILE = path.join(TMP, "auth.json");
+
+const { proxy } = await import("../proxy.ts");
+const { browserAPIRefusal, browserHostAllowed, browserOnlyMode } = await import("../src/server/desktop-access.ts");
+
+after(() => {
+	fs.rmSync(TMP, { recursive: true, force: true });
+});
 
 const secret = "a".repeat(64);
 

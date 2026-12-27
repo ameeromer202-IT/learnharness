@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
+import { remoteAccessConfigured, remoteSessionAuthorized } from "./web-access.ts";
 
 /** Browser-only mode: `next dev` / `next start` without the desktop shell's
  * per-launch secret. */
@@ -26,7 +27,9 @@ export function desktopAPIAuthorized(
 
 /** Same-origin browser controls, not user authentication. Web/dev deliberately
  * retains the existing shared-server/API-key trust model. Never trust forwarded
- * origins or add CORS grants here. A public deployment needs its own access gate. */
+ * origins or add CORS grants here. A public deployment needs its own access
+ * gate — that gate now exists in web-access.ts, and `apiRequestRefusal` below
+ * applies it; these origin checks remain a separate, narrower job. */
 export function subscriptionRequestOrigin(request: Request): string | undefined {
 	try {
 		const url = new URL(request.url);
@@ -54,11 +57,80 @@ export function browserHostAllowed(host: string | null, env: Record<string, stri
 	return allowed.includes(hostname);
 }
 
-/** Shared by Proxy and the streamed document route that deliberately bypasses
- * Proxy's truncated body clone. Check before any route-specific work. */
-export function apiRequestRefusal(request: Request, env: Record<string, string | undefined> = process.env): string | undefined {
-	if (browserOnlyMode(env)) return browserAPIRefusal(request, env);
-	if (!desktopAPIAuthorized(request.headers, env)) return "Desktop API access requires the trusted LearnHarness window.";
+/**
+ * The remote-access capability, injected so this module stays unit-testable
+ * without a credential file on disk. The live probe reads auth.json lazily —
+ * only when a request would otherwise be decided — so an install that never
+ * configured remote access pays nothing and reads nothing.
+ */
+export interface RemoteAccessProbe {
+	configured(): boolean;
+	authorized(request: Request): boolean;
+}
+
+export const liveRemoteAccess: RemoteAccessProbe = {
+	configured: () => remoteAccessConfigured(),
+	authorized: (request) => remoteSessionAuthorized(request),
+};
+
+/** What an unauthenticated caller is told. Deliberately says nothing about
+ *  whether a password is set, only what to do. */
+export const SIGN_IN_REFUSAL = "Sign in to LearnHarness to use this API.";
+
+/**
+ * Shared by Proxy and the streamed document route that deliberately bypasses
+ * Proxy's truncated body clone. Check before any route-specific work.
+ *
+ * TWO CAPABILITIES (remote-access wave, 2026-12-27): the trusted window's
+ * per-launch header, OR a signed remote session (src/server/web-access.ts).
+ * A session-authorized request is still held to the browser-grade checks —
+ * the Host check against DNS rebinding and the same-origin check on writes —
+ * because a cookie is exactly the thing a cross-site page would try to ride.
+ * The trusted window skips those, as it always has: it is not a browser
+ * someone else can navigate.
+ *
+ * With no credential configured this behaves precisely as it did before.
+ */
+export function apiRequestRefusal(
+	request: Request,
+	env: Record<string, string | undefined> = process.env,
+	remote: RemoteAccessProbe = liveRemoteAccess,
+): string | undefined {
+	if (browserOnlyMode(env)) {
+		const refusal = browserAPIRefusal(request, env);
+		if (refusal) return refusal;
+		// Headless/`npm start` behind a tunnel: no desktop shell exists to
+		// hold a header, so the session IS the only capability. Unconfigured,
+		// this is skipped and the long-standing trust model is untouched.
+		if (remote.configured() && !remote.authorized(request)) return SIGN_IN_REFUSAL;
+		return;
+	}
+	if (desktopAPIAuthorized(request.headers, env)) return;
+	if (remote.configured() && remote.authorized(request)) return browserAPIRefusal(request, env);
+	return "Desktop API access requires the trusted LearnHarness window.";
+}
+
+/**
+ * The PAGE gate. Pages need one because they are not a thin shell over the
+ * API: `app/chat/[id]/page.tsx` server-renders the whole transcript into its
+ * HTML (projectNativePoseMessages → seedJson), so an API-only gate would
+ * hand a visitor entire lessons at a guessed chat id. Client-side navigation
+ * arrives as an RSC request to the same page URL, so it is covered too.
+ *
+ * Inert unless a credential is configured — no password, no page gate, and
+ * the desktop app and plain `npm run dev` are untouched.
+ */
+export function pageRequestRefusal(
+	request: Request,
+	env: Record<string, string | undefined> = process.env,
+	remote: RemoteAccessProbe = liveRemoteAccess,
+): string | undefined {
+	if (!remote.configured()) return;
+	// browserOnlyMode makes desktopAPIAuthorized vacuously true, so it must be
+	// asked only when a desktop shell actually exists.
+	if (!browserOnlyMode(env) && desktopAPIAuthorized(request.headers, env)) return;
+	if (remote.authorized(request)) return;
+	return SIGN_IN_REFUSAL;
 }
 
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);

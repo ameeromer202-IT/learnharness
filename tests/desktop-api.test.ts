@@ -21,13 +21,24 @@ function fixture() {
 	return { mainFrame, contents, win, details };
 }
 
-test("desktop capability injects only trusted app mainframe exact-origin API requests and strips every other case", () => {
+test("desktop capability injects only trusted app mainframe exact-origin requests and strips every other case", () => {
 	const { details, win, mainFrame, contents } = fixture();
 	assert.equal(desktopAPIHeaders(details, origin, secret, [win])[HEADER], secret);
+	// Pages carry it too since the remote-access wave: they are gated now
+	// (they server-render transcripts), and in-app navigation arrives as an
+	// RSC fetch to the page URL, so the trusted window needs the capability
+	// beyond /api. Origin, window and frame remain the whole boundary.
+	assert.equal(
+		desktopAPIHeaders({ ...details, url: `${origin}/chat/new` }, origin, secret, [win])[HEADER],
+		secret,
+		"same-origin page requests from the trusted main frame carry the capability",
+	);
 	for (const mutation of [
 		{ url: "https://thirdparty.invalid/api/settings" },
 		{ url: "http://127.0.0.1:12346/api/settings" },
-		{ url: `${origin}/chat/new` },
+		// A page URL elsewhere is still stripped: dropping the path condition
+		// must not have weakened the origin check that does the real work.
+		{ url: "https://thirdparty.invalid/chat/new" },
 		{ frame: { url: `${origin}/chat/new` } }, // forged frame identity
 		{ frame: { url: "about:srcdoc", parent: mainFrame } },
 		{ frame: null },
@@ -45,7 +56,7 @@ test("desktop capability injects only trusted app mainframe exact-origin API req
 	assert.equal(desktopAPIHeaders(details, origin, null, [win])[HEADER], undefined, "externally launched desktop dev receives no packaged capability");
 });
 
-test("all methods fail closed for desktop missing/wrong secret; API-only matcher covers SSE/settings/spending", () => {
+test("all methods fail closed for desktop missing/wrong secret; the matcher covers SSE/settings/spending and pages", () => {
 	assert(desktopAPIAuthorized(new Headers(), {}), "browser-only API-key mode unchanged");
 	assert(!desktopAPIAuthorized(new Headers({ [HEADER]: secret }), { LH_DESKTOP_SERVER: "1" }), "missing server secret must not disable authorization");
 	for (const value of [undefined, "", "wrong", secret + ", " + secret]) {
@@ -53,7 +64,18 @@ test("all methods fail closed for desktop missing/wrong secret; API-only matcher
 	}
 	assert(desktopAPIAuthorized(new Headers({ [HEADER]: secret }), { LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret }));
 	for (const pathname of ["/api/events", "/api/chat", "/api/settings/models", "/api/chats/scratch/markdown"]) assert(unstable_doesProxyMatch({ config, nextConfig: {}, url: origin + pathname }));
-	assert(!unstable_doesProxyMatch({ config, nextConfig: {}, url: origin + "/chat/new" }));
+	// Pages are matched since the remote-access wave: app/chat/[id]/page.tsx
+	// server-renders the whole transcript, so an API-only matcher would serve
+	// lessons to anyone who guessed a chat id over a public tunnel. The gate
+	// itself stays inert until a credential is configured.
+	for (const pathname of ["/", "/chat/new", "/chat/scratch", "/settings"]) {
+		assert(unstable_doesProxyMatch({ config, nextConfig: {}, url: origin + pathname }), pathname);
+	}
+	// Static assets stay out: no learning records live there, and the sign-in
+	// page cannot render without its own CSS, JS and font.
+	for (const pathname of ["/_next/static/chunk.js", "/_next/image", "/favicon.ico", "/icon.svg", "/fonts/cmunbx.ttf"]) {
+		assert(!unstable_doesProxyMatch({ config, nextConfig: {}, url: origin + pathname }), pathname);
+	}
 	const originalMarker = process.env.LH_DESKTOP_SERVER;
 	const originalSecret = process.env.LH_DESKTOP_API_SECRET;
 	try {

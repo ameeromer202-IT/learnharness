@@ -121,7 +121,18 @@ export function useNotifyHub() { return useContext(EventsContext); }
 
 export function ServerEventsProvider({ children, connect }: { children: ReactNode; connect?: () => NotifySource }) {
 	const hub = useMemo(() => createNotifyHub(), []);
-	useEffect(() => wireSource((connect ?? openEventsChannel)(), hub), [hub, connect]);
+	// No channel on the sign-in page (remote-access wave, 2026-12-27): the
+	// gate refuses /api/events until a session exists, and EventSource's own
+	// auto-reconnect would then retry a 401 for as long as the page is open.
+	// Signing in does a full document load, so the channel opens then.
+	//
+	// Read from the document, not usePathname: this provider mounts above the
+	// router and is rendered directly by tests that install no router context.
+	// An injected `connect` always wins — that is the test seam.
+	useEffect(() => {
+		if (!connect && typeof window !== "undefined" && window.location.pathname === "/login") return;
+		return wireSource((connect ?? openEventsChannel)(), hub);
+	}, [hub, connect]);
 	return <EventsContext.Provider value={hub}>{children}</EventsContext.Provider>;
 }
 

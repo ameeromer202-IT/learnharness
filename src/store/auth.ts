@@ -14,7 +14,8 @@
  * so an unreadable or corrupt record is never overwritten as {}.
  * All writes preserve unrelated JSON values, including entries not yet
  * understood by this version. Only the ordinary read projection filters
- * out non-string values.
+ * out non-string values. The remote-access credential (remote-access wave,
+ * 2026-12-27) is reserved the same way — see WEB_ACCESS below.
  */
 
 import fs from "node:fs";
@@ -29,6 +30,29 @@ import { writeFileAtomicSync } from "./atomic-write.ts";
  * Never project the record into the ordinary key inventory or environment. */
 const CUSTOM_STT_AUTH = "LH_CUSTOM_STT_AUTH";
 export interface CustomSttAuth { baseUrl: string; key: string }
+
+/** The remote-browser-access credential (remote-access wave, 2026-12-27):
+ * the password hash and the session-signing secret behind
+ * src/server/web-access.ts. Reserved exactly like CUSTOM_STT_AUTH — never
+ * projected into the key inventory or process.env, never writable through
+ * the curated key API. It rides here rather than in settings.json because
+ * settings.json is the NON-SECRET record; auth.json is the 0600 one. */
+const WEB_ACCESS = "LH_WEB_ACCESS";
+
+export interface WebAccessRecord {
+	/** Private shape counter for this entry alone. */
+	version: number;
+	algorithm: "scrypt";
+	/** scrypt cost, stored with the hash so it can be raised later without
+	 *  stranding a password hashed under the old parameters. */
+	n: number;
+	r: number;
+	p: number;
+	salt: string;
+	hash: string;
+	sessionSecret: string;
+	updatedAt: string;
+}
 
 /** Storage failures happen before the atomic replacement commits. The
  * HTTP adapter may report that no changes were saved without disclosing
@@ -80,7 +104,7 @@ function readStoredMap(): Record<string, unknown> {
 /** The ordinary string projection: non-string values drop. */
 function stringVars(raw: Record<string, unknown>): Record<string, string> {
 	return Object.fromEntries(
-		Object.entries(raw).filter(([name, v]) => name !== CUSTOM_STT_AUTH && typeof v === "string") as [string, string][],
+		Object.entries(raw).filter(([name, v]) => name !== CUSTOM_STT_AUTH && name !== WEB_ACCESS && typeof v === "string") as [string, string][],
 	);
 }
 
@@ -134,6 +158,7 @@ function readCustomMap(): Record<string, unknown> {
 }
 function assertOrdinaryVar(name: string): void {
 	if (name === CUSTOM_AUTH_BINDING || name === CUSTOM_PROVIDER.envVar || name === CUSTOM_STT_AUTH) throw new Error("Use the custom endpoint editor");
+	if (name === WEB_ACCESS) throw new Error("Use the remote access editor");
 }
 /** One immutable file snapshot. Keyless callers never invoke fileKey(). */
 export function readCustomAuth() {
@@ -169,6 +194,46 @@ export function writeCustomSttAuth(credential: CustomSttAuth | undefined): void 
 	else {
 		if (!Object.hasOwn(map, CUSTOM_STT_AUTH)) return;
 		delete map[CUSTOM_STT_AUTH];
+	}
+	writeMap(map);
+}
+
+/**
+ * The remote-access credential. A malformed or half-written record reads as
+ * ABSENT, which means "remote access is not configured" — the gate then
+ * refuses every remote request rather than letting one through on a record it
+ * could not parse. Fail closed: the failure mode of a corrupt file here is a
+ * locked door, never an open one.
+ *
+ * Read on every access like the rest of this file, so a password set in one
+ * window takes effect in the running server without a restart.
+ */
+export function readWebAccess(): WebAccessRecord | undefined {
+	let raw: unknown;
+	try {
+		raw = readStoredMap()[WEB_ACCESS];
+	} catch {
+		return undefined;
+	}
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const { version, algorithm, n, r, p, salt, hash, sessionSecret, updatedAt } = raw as Record<string, unknown>;
+	const positiveInt = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+	const hex = (value: unknown, minLength: number): value is string =>
+		typeof value === "string" && value.length >= minLength && value.length % 2 === 0 && /^[0-9a-f]+$/.test(value);
+	if (version !== 1 || algorithm !== "scrypt") return undefined;
+	if (!positiveInt(n) || !positiveInt(r) || !positiveInt(p)) return undefined;
+	if (!hex(salt, 16) || !hex(hash, 32) || !hex(sessionSecret, 32)) return undefined;
+	return { version, algorithm, n, r, p, salt, hash, sessionSecret, updatedAt: typeof updatedAt === "string" ? updatedAt : "" };
+}
+
+/** Replace or remove the credential in ONE atomic record write, preserving
+ *  every unrelated entry (the provider keys live in the same file). */
+export function writeWebAccess(record: WebAccessRecord | undefined): void {
+	const map = readStoredMap();
+	if (record) map[WEB_ACCESS] = record;
+	else {
+		if (!Object.hasOwn(map, WEB_ACCESS)) return;
+		delete map[WEB_ACCESS];
 	}
 	writeMap(map);
 }

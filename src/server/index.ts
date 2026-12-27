@@ -45,6 +45,28 @@ export { effectivePromptSegments, allSegmentPaths, readPromptOverride } from "..
 export * from "./keys.ts";
 export * from "./search.ts";
 export { authStore, AuthStorageError } from "../store/auth.ts";
+// Remote browser access (remote-access wave, 2026-12-27): the independent
+// access gate behind /login, /api/login and the Remote access settings panel.
+export {
+	SESSION_COOKIE,
+	LOGIN_PATH,
+	MIN_PASSWORD_LENGTH,
+	clearRemoteAccess,
+	clearedSessionCookieHeader,
+	mintSession,
+	readWebAccessUpdatedAt,
+	recordSignInFailure,
+	recordSignInSuccess,
+	remoteAccessConfigured,
+	remoteSessionAuthorized,
+	rotateSessionSecret,
+	sessionCookieHeader,
+	setRemotePassword,
+	signInDelayMs,
+	validatePassword,
+	verifyRemotePassword,
+} from "./web-access.ts";
+export { pageRequestRefusal, SIGN_IN_REFUSAL } from "./desktop-access.ts";
 export * from "./settings-body.ts";
 export { batchTranscriptionPost } from "./batch-stt.ts";
 export { customSttKeyGet, customSttKeyMutation, clearCustomSttKey } from "./custom-stt-key.ts";

@@ -34,7 +34,7 @@ npm start              # serve the production build with Next
 
 ### Other devices on your network
 
-`npm run dev`, `npm start`, and `desktop:dev` listen on `localhost` only. Browser-only mode has **no login**: anyone who can reach the port can read every chat and setting, change saved keys, and start agent turns. To open it from another device on a network you trust, pass a later host flag:
+`npm run dev`, `npm start`, and `desktop:dev` listen on `localhost` only. Browser-only mode has **no login by default**: anyone who can reach the port can read every chat and setting, change saved keys, and start agent turns. Setting a remote-access password adds one — see [Remote access](remote-access.md), which gates the API *and* pages for every server, headless ones included. Without that password the paragraphs below describe the whole trust model. To open it from another device on a network you trust, pass a later host flag:
 
 ```sh
 npm run dev -- -H 0.0.0.0     # then browse to http://<this machine's IP>:3000
@@ -70,7 +70,7 @@ Web/dev writes `chatgpt-credentials.json`, `github-copilot-credentials.json`, an
 
 ChatGPT's callback listener is `127.0.0.1` on the **server's machine**; complete sign-in in a browser there. Copilot/Grok use device codes. Allow the initiating browser's sign-in tab if blocked; Electron dev opens provider pages in the system browser. Connected browsers share server credentials, background-use consent, keys, and learning data.
 
-This is **trusted local/shared development**, not multi-user hosting. The API's host-name and same-origin checks block DNS rebinding and cross-site writes from other websites, but they are not user authentication; nor are the short-lived, origin-bound, one-use browser-opening actions. Do not expose the server to untrusted users/public Internet without an independent access gate. Per-user isolation, remote ChatGPT callback routing, and credential import are not implemented.
+This is **trusted local/shared development**, not multi-user hosting. The API's host-name and same-origin checks block DNS rebinding and cross-site writes from other websites, but they are not user authentication; nor are the short-lived, origin-bound, one-use browser-opening actions. Do not expose the server to untrusted users/public Internet without an independent access gate. [Remote access](remote-access.md) is that gate — a single password and a signed session, covering pages as well as the API — and it is what a public tunnel requires; it is still **one** account, so per-user isolation, remote ChatGPT callback routing, and credential import remain unimplemented.
 
 ## Safe local work
 
