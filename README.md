@@ -59,6 +59,16 @@ See [Getting started](docs/getting-started.md) for model setup, dictation, files
 
 All three platforms support in-app updates.
 
+## Use it from another machine
+
+You can open LearnHarness in a browser somewhere else — at work, on a laptop or
+a phone — instead of remoting into the computer that runs it. Set a password
+under **Settings → Remote access**, then put a tunnel in front of it. The
+browser reaches the same server, so there is one copy of your sessions and graph
+and nothing to sync; that computer has to stay awake, and a public address puts
+your keys and transcripts behind that one password. See
+[Remote access](docs/remote-access.md) for the steps and the limits.
+
 ## Your keys, your data
 
 - **Your keys and models.** No LearnHarness subscription or markup. Billing depends on your provider, CLI configuration, subscription, or local setup. The live cost meter estimates known API costs, not subscription, CLI, or custom-endpoint charges.

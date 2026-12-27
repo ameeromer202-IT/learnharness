@@ -27,9 +27,10 @@ import type {
 	GraphSettings,
 	ModelsSettings,
 	ModelSlot,
+	RemoteAccessSettings,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isRemoteAccessHostname, isTranscriptMaxWidth, MODEL_SLOTS, REMOTE_ACCESS_PORT_MAX, REMOTE_ACCESS_PORT_MIN, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
@@ -95,6 +96,43 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 			return { ok: false, error: "autoUpdate must be a boolean" };
 		}
 		settings.autoUpdate = raw.autoUpdate;
+	}
+	return { ok: true, settings };
+}
+
+/**
+ * remoteAccess: { enabled?, port?, hostname? } — the NON-SECRET half of
+ * remote browser access. The password never travels through this route; it
+ * has its own (POST /api/login and the remote-access routes), because a
+ * settings section is replace-whole and a credential must not be clearable
+ * by an incomplete PUT.
+ *
+ * Strict, like every parser here: an out-of-range port is a 400, not a
+ * silent clamp. The read-side sanitizer still clamps, for records already
+ * on disk.
+ */
+export function parseRemoteAccessSettingsBody(body: unknown): SettingsBodyResult<RemoteAccessSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: RemoteAccessSettings = {};
+	if (raw.enabled !== undefined) {
+		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+		settings.enabled = raw.enabled;
+	}
+	if (raw.port !== undefined) {
+		if (typeof raw.port !== "number" || !Number.isSafeInteger(raw.port) || raw.port < REMOTE_ACCESS_PORT_MIN || raw.port > REMOTE_ACCESS_PORT_MAX) {
+			return { ok: false, error: `port must be a whole number between ${REMOTE_ACCESS_PORT_MIN} and ${REMOTE_ACCESS_PORT_MAX}` };
+		}
+		settings.port = raw.port;
+	}
+	if (raw.hostname !== undefined) {
+		if (typeof raw.hostname !== "string") return { ok: false, error: "hostname must be a string" };
+		const hostname = raw.hostname.trim().toLowerCase();
+		// Empty clears it — the field is how a user undoes a tunnel host name.
+		if (hostname === "") settings.hostname = "";
+		else if (!isRemoteAccessHostname(hostname)) {
+			return { ok: false, error: "hostname must be a plain host name, with no scheme, port or path" };
+		} else settings.hostname = hostname;
 	}
 	return { ok: true, settings };
 }
@@ -535,6 +573,7 @@ export function parseCustomModelOverridesBody(
  *  is NOT a section — it connects via POST /api/custom-provider. */
 export const SETTINGS_SECTIONS = {
 	general: parseGeneralSettingsBody,
+	remoteAccess: parseRemoteAccessSettingsBody,
 	chat: parseSettingsBody,
 	agent: parseAgentSettingsBody,
 	appearance: parseAppearanceSettingsBody,

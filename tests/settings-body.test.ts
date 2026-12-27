@@ -304,9 +304,13 @@ describe("SETTINGS_SECTIONS (the route's section map)", () => {
 		// threshold is engine behavior, not an agent-section key. The custom
 		// endpoint is NOT a section: it is one more provider in the Keys list,
 		// connected through POST /api/custom-provider.
+		// remoteAccess carries only the non-secret address fields. The password
+		// itself is NOT a section key: a section PUT replaces the whole section,
+		// so a credential here could be cleared by an incomplete write. It lives
+		// in auth.json behind PUT /api/remote-access.
 		assert.deepEqual(
 			Object.keys(SETTINGS_SECTIONS),
-			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode", "antigravity"],
+			["general", "remoteAccess", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode", "antigravity"],
 		);
 	});
 });

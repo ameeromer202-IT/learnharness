@@ -195,6 +195,43 @@ function freePort() {
 	});
 }
 
+/**
+ * Remote browser access (remote-access wave, 2026-12-27): the NON-SECRET
+ * half of the feature, read from the same settings.json the server reads.
+ * The credential itself lives in auth.json and this shell never touches it —
+ * the server owns that file, as it has since the auth-keys wave.
+ *
+ * Why the shell cares at all: a tunnel needs a STABLE target. The server
+ * otherwise rides a kernel-assigned port that changes every launch, so a
+ * `tailscale funnel 51423` would point at nothing after a restart. When
+ * remote access is on, the configured port is used instead, and the public
+ * host name is passed through so the server's DNS-rebinding check accepts it.
+ *
+ * Absent, corrupt or unreadable settings mean OFF — the conservative answer
+ * for a feature that exposes the app, and the opposite of the auto-update
+ * reader above, which fails safe by staying ON.
+ */
+function remoteAccessConfig() {
+	try {
+		const settings = JSON.parse(fs.readFileSync(path.join(DATA_DIR(), "settings.json"), "utf8"));
+		const remote = settings?.remoteAccess;
+		if (!remote || remote.enabled !== true) return null;
+		const port = Number.isSafeInteger(remote.port) && remote.port >= 1024 && remote.port <= 65535 ? remote.port : null;
+		if (!port) return null;
+		// Mirrors core/settings.ts isRemoteAccessHostname: a plain DNS name,
+		// no scheme, port, path or wildcard. A loose value here would widen
+		// the rebinding allowlist, so anything unexpected is dropped.
+		const raw = typeof remote.hostname === "string" ? remote.hostname.trim().toLowerCase() : "";
+		const hostname = raw && raw.length <= 253
+			&& raw.split(".").every((label) => label.length <= 63 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label))
+			? raw
+			: "";
+		return { port, hostname };
+	} catch {
+		return null;
+	}
+}
+
 /** BYOK keys: auth.json in userData, flat {VAR: value} map, 0600 —
  *  SERVER-MANAGED since the auth-keys wave (2026-09-19). This shell no
  *  longer reads or injects it: the child gets LH_AUTH_FILE below and does
@@ -229,7 +266,7 @@ function log(line) {
 	}
 }
 
-function startServer(port) {
+function startServer(port, remoteAccess = null) {
 	return new Promise((resolve, reject) => {
 		const child = spawn(
 			process.execPath,
@@ -253,6 +290,11 @@ function startServer(port) {
 					LH_AUTH_FILE: AUTH_FILE(),
 					LH_DESKTOP_SERVER: "1",
 					LH_DESKTOP_API_SECRET: desktopAPISecret,
+					// Remote browser access: the public host name the tunnel
+					// answers on, so the server's Host check accepts it. Only
+					// ever a name the user typed into Settings; empty when
+					// remote access is off, which changes nothing.
+					...(remoteAccess?.hostname ? { LH_ALLOWED_HOSTS: remoteAccess.hostname } : {}),
 				},
 				stdio: ["ignore", "pipe", "pipe", "ipc"],
 			},
@@ -727,7 +769,13 @@ async function main() {
 	// spawn, no packaging, full HMR. The rest of this shell still applies
 	// (guards, menu, single instance).
 	const devUrl = process.env.LH_DEV_URL;
-	const url = devUrl ?? `http://127.0.0.1:${await freePort()}`;
+	// Remote access pins the port so a tunnel keeps pointing at the server
+	// across restarts; otherwise the kernel picks one, as it always has.
+	// Either way the server binds 127.0.0.1 ONLY (see HOSTNAME in startServer)
+	// — pinning the port exposes nothing by itself, the tunnel does.
+	const remoteAccess = devUrl ? null : remoteAccessConfig();
+	if (remoteAccess) log(`remote access: pinned port ${remoteAccess.port}${remoteAccess.hostname ? `, host ${remoteAccess.hostname}` : ""}`);
+	const url = devUrl ?? `http://127.0.0.1:${remoteAccess ? remoteAccess.port : await freePort()}`;
 	if (!devUrl) {
 		desktopAPISecret = randomBytes(32).toString("hex");
 		const ownedOrigin = new URL(url).origin;
@@ -755,7 +803,7 @@ async function main() {
 		await subscriptions.ready;
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
-		await startServer(new URL(url).port);
+		await startServer(new URL(url).port, remoteAccess);
 		await waitUntilUp(url);
 		log(`server up: ${url}`);
 	} else {

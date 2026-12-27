@@ -1213,6 +1213,12 @@ function SessionsSidebar() {
 export function AppShell({ children }: { children: React.ReactNode }) {
 	const [contentRoot, setContentRoot] = useState<HTMLElement | null>(null);
 	const pathname = usePathname();
+	// The sign-in page (remote-access wave, 2026-12-27) renders BARE: no
+	// sidebar, no dock, no widgets. Not cosmetics — every one of those reads
+	// the API, which the gate is refusing until the visitor signs in, and an
+	// unauthenticated visitor should see a password box, not the frame of an
+	// app they cannot open.
+	if (pathname === "/login") return <>{children}</>;
 	return (
 		<HostRouteLifetimeProvider pathname={pathname}>
 		<HostContentRootContext.Provider value={contentRoot}>

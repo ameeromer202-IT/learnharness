@@ -38,10 +38,24 @@ it("Proxy retains API roots, siblings, endpoint lookalikes and all other API rou
 		`${documentPath}/extra`, `${documentPath}ish`, `${documentPath}.json`, `${documentPath}.rsc`,
 		"/api/plugins/document-one/other/documents/markdown", "/api/plugins/documents/markdown",
 		"/api/graph/import", "/api/events", "/api/chat", "/api/settings/models", "/api/chats/scratch/markdown",
+		// Pages are matched too: remote access gates them, because a chat page
+		// server renders its whole transcript into the HTML.
+		"/", "/chat/new", "/settings", "/login",
 	]) assert.equal(proxyMatches(path), true, path);
-	for (const path of ["/", "/chat/new", "/apix", "/api-other/plugins/document-one/documents/markdown"]) {
+	// The page entry excludes anything beginning with "api", so it can never
+	// re-admit the document endpoint the second entry carves out. No page route
+	// begins with "api" (app/ holds only api, chat, login, plugins, settings),
+	// so nothing carrying user data is left unmatched by that exclusion.
+	for (const path of ["/apix", "/api-other/plugins/document-one/documents/markdown"]) {
 		assert.equal(proxyMatches(path), false, path);
 	}
+});
+
+it("Proxy leaves static assets and icons unmatched so the sign-in page can load", () => {
+	for (const path of [
+		"/_next/static/chunks/main.js", "/_next/image?url=%2Ficon.svg", "/favicon.ico", "/icon.svg",
+		"/fonts/cmunbx.ttf",
+	]) assert.equal(proxyMatches(path), false, path);
 });
 
 /** Use installed Next's real clone/finalize implementation, not a mock of its
